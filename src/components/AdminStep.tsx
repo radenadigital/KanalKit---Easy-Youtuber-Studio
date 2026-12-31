@@ -1,19 +1,24 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   Upload,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
   addAdminRecord,
   listAdminRecords,
   listAllProjectsForAdmin,
+  listLoggedInUsers,
   PRIMARY_ADMIN_EMAIL,
   removeAdminRecord,
 } from '../lib/admin';
@@ -25,7 +30,7 @@ import {
   type KanalKitBackupFile,
 } from '../lib/adminBackup';
 import { deleteCloudProject } from '../lib/cloudProjects';
-import type { AdminProjectItem, AdminRecord } from '../types';
+import type { AdminProjectItem, AdminRecord, UserProfileRecord } from '../types';
 import {
   ErrorBanner,
   FieldLabel,
@@ -51,6 +56,15 @@ function formatDate(iso: string): string {
   }
 }
 
+function getUserInitials(name: string, email: string): string {
+  const source = (name || email || 'U').trim();
+  const parts = source.split(/[\s.@_-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
 export function AdminStep({
   user,
   isPrimaryAdmin,
@@ -62,6 +76,9 @@ export function AdminStep({
 }) {
   const [projects, setProjects] = useState<AdminProjectItem[]>([]);
   const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [users, setUsers] = useState<UserProfileRecord[]>([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [copiedUid, setCopiedUid] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
@@ -80,9 +97,10 @@ export function AdminStep({
     setError(null);
     const errors: string[] = [];
 
-    const [projRes, adminRes] = await Promise.allSettled([
+    const [projRes, adminRes, usersRes] = await Promise.allSettled([
       listAllProjectsForAdmin(),
       isPrimaryAdmin ? listAdminRecords() : Promise.resolve([]),
+      listLoggedInUsers(),
     ]);
 
     if (projRes.status === 'fulfilled') {
@@ -99,6 +117,13 @@ export function AdminStep({
       errors.push(`Gagal memuat daftar admin: ${raw.slice(0, 180)}`);
     }
 
+    if (usersRes.status === 'fulfilled') {
+      setUsers(usersRes.value);
+    } else {
+      const raw = usersRes.reason instanceof Error ? usersRes.reason.message : String(usersRes.reason);
+      errors.push(`Gagal memuat daftar pengguna: ${raw.slice(0, 180)}`);
+    }
+
     if (errors.length > 0) {
       setError(errors.join(' | '));
     }
@@ -108,6 +133,56 @@ export function AdminStep({
   useEffect(() => {
     void fetchData();
   }, [fetchData]);
+
+  const userByUid = useMemo(() => {
+    const map = new Map<string, UserProfileRecord>();
+    for (const u of users) {
+      map.set(u.uid, u);
+    }
+    return map;
+  }, [users]);
+
+  const adminRoleByUid = useMemo(() => {
+    const map = new Map<string, 'primary_admin' | 'admin'>();
+    for (const a of admins) {
+      map.set(a.uid, a.role);
+    }
+    return map;
+  }, [admins]);
+
+  const projectCountByUid = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of projects) {
+      map.set(p.ownerId, (map.get(p.ownerId) || 0) + 1);
+    }
+    return map;
+  }, [projects]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q) ||
+        (u.brandName || '').toLowerCase().includes(q) ||
+        (u.phone || '').toLowerCase().includes(q) ||
+        (u.city || '').toLowerCase().includes(q)
+    );
+  }, [users, userSearch]);
+
+  const handleCopyUid = async (uid: string) => {
+    try {
+      await navigator.clipboard.writeText(uid);
+      setCopiedUid(uid);
+      window.setTimeout(() => {
+        setCopiedUid((prev) => (prev === uid ? null : prev));
+      }, 1500);
+    } catch {
+      // ignore clipboard errors silently
+    }
+  };
 
   const handleAddAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,9 +234,9 @@ export function AdminStep({
       const backup = await exportFullBackup(user, isPrimaryAdmin);
       const filename = downloadBackupFile(backup);
       setNotice(
-        `Backup berhasil diunduh (${filename}): ${backup.counts.projects} proyek channel${
-          isPrimaryAdmin ? ` dan ${backup.counts.admins} admin` : ''
-        }.`
+        `Backup berhasil diunduh (${filename}): ${backup.counts.users ?? 0} pengguna, ${
+          backup.counts.projects
+        } proyek channel${isPrimaryAdmin ? `, dan ${backup.counts.admins} admin` : ''}.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal membuat file backup.');
@@ -193,11 +268,14 @@ export function AdminStep({
     try {
       const res = await restoreBackupData(pendingRestore, isPrimaryAdmin);
       setPendingRestore(null);
-      setNotice(
-        `Pemulihan selesai: ${res.restoredProjects} proyek channel${
-          isPrimaryAdmin && res.restoredAdmins > 0 ? ` dan ${res.restoredAdmins} admin` : ''
-        } berhasil dipulihkan.`
-      );
+      const parts: string[] = [`${res.restoredProjects} proyek channel`];
+      if (isPrimaryAdmin && res.restoredUsers > 0) {
+        parts.push(`${res.restoredUsers} pengguna`);
+      }
+      if (isPrimaryAdmin && res.restoredAdmins > 0) {
+        parts.push(`${res.restoredAdmins} admin`);
+      }
+      setNotice(`Pemulihan selesai: ${parts.join(', ')} berhasil dipulihkan.`);
       await fetchData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memulihkan data dari file backup.');
@@ -263,7 +341,8 @@ export function AdminStep({
           </div>
         </div>
         <div className="font-mono text-xs text-[#5C060B] shrink-0">
-          {projects.length} proyek cloud · {isPrimaryAdmin ? `${admins.length} admin` : 'Akses admin'}
+          {users.length} pengguna · {projects.length} proyek cloud ·{' '}
+          {isPrimaryAdmin ? `${admins.length} admin` : 'Akses admin'}
         </div>
       </div>
 
@@ -273,9 +352,10 @@ export function AdminStep({
           <div className="space-y-1">
             <h2 className="text-base font-semibold text-[#111110]">Backup & Pemulihan Data</h2>
             <p className="text-xs text-[#575752] leading-relaxed max-w-xl">
-              Unduh seluruh data proyek channel{isPrimaryAdmin ? ' dan daftar admin' : ''} dalam
-              format <span className="font-mono">.json</span>. Pemulihan tidak menghapus data lain
-              yang tidak ada di dalam file backup.
+              Unduh data pengguna login, seluruh proyek channel
+              {isPrimaryAdmin ? ', dan daftar admin' : ''} dalam format{' '}
+              <span className="font-mono">.json</span>. Pemulihan tidak menghapus data lain yang
+              tidak ada di dalam file backup.
             </p>
           </div>
 
@@ -310,8 +390,11 @@ export function AdminStep({
             <div className="space-y-0.5 text-xs text-[#5C060B]">
               <p className="font-semibold">
                 Siap memulihkan {pendingRestore.counts.projects} proyek channel
+                {(pendingRestore.counts.users ?? 0) > 0
+                  ? `, ${pendingRestore.counts.users} pengguna`
+                  : ''}
                 {pendingRestore.counts.admins > 0
-                  ? ` dan ${pendingRestore.counts.admins} admin`
+                  ? `, dan ${pendingRestore.counts.admins} admin`
                   : ''}
               </p>
               <p className="font-mono text-[11px] text-[#575752]">
@@ -350,6 +433,179 @@ export function AdminStep({
         </div>
       )}
 
+      {/* Logged-in Users Table */}
+      {!loading && (
+        <div className="rounded-xl border border-[#E6E5E0] bg-white overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#E6E5E0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-8 h-8 rounded-lg bg-[#FEF2F2] text-[#8E0E14] flex items-center justify-center shrink-0 mt-0.5">
+                <Users className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-[#111110]">
+                  Pengguna yang Pernah Login
+                </h2>
+                <p className="text-xs text-[#7A7A73]">
+                  {users.length} akun tercatat · Menampilkan hingga 100 pengguna terbaru
+                </p>
+              </div>
+            </div>
+
+            {users.length > 0 && (
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-[#7A7A73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Cari nama, email, atau UID..."
+                  className="w-full rounded-lg border border-[#E6E5E0] bg-[#FAF9F7] pl-8 pr-3 py-1.5 text-xs text-[#111110] placeholder:text-[#9A9A92] focus:border-[#8E0E14] focus:bg-white focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          {users.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[#7A7A73]">
+              Belum ada pengguna yang tercatat login. Data akan tersimpan otomatis saat pengguna
+              masuk dengan akun Google terverifikasi.
+            </div>
+          ) : filteredUsers.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[#7A7A73]">
+              Tidak ada pengguna yang cocok dengan pencarian &ldquo;{userSearch}&rdquo;.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#E6E5E0] bg-[#F7F7F5] text-xs font-medium text-[#575752]">
+                    <th className="py-3 px-6">Pengguna</th>
+                    <th className="py-3 px-4">Kontak & Brand</th>
+                    <th className="py-3 px-4 text-center">Login</th>
+                    <th className="py-3 px-4 text-center">Proyek</th>
+                    <th className="py-3 px-4">Terakhir Login</th>
+                    <th className="py-3 px-6 text-right">UID</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F0EC] text-sm">
+                  {filteredUsers.map((usr) => {
+                    const isPrimary =
+                      usr.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+                    const role = isPrimary ? 'primary_admin' : adminRoleByUid.get(usr.uid);
+                    const projCount = projectCountByUid.get(usr.uid) || 0;
+                    const isCopied = copiedUid === usr.uid;
+
+                    return (
+                      <tr key={usr.uid} className="hover:bg-[#FAF9F7] transition-colors">
+                        <td className="py-3 px-6">
+                          <div className="flex items-center gap-3 min-w-[180px]">
+                            {usr.photoURL ? (
+                              <img
+                                src={usr.photoURL}
+                                alt={usr.displayName || usr.email}
+                                className="w-8 h-8 rounded-full object-cover border border-[#E6E5E0] shrink-0"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-[#8E0E14] text-[#F5C43D] text-xs font-bold flex items-center justify-center shrink-0">
+                                {getUserInitials(usr.displayName, usr.email)}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="font-semibold text-[#111110] truncate max-w-[180px]">
+                                  {usr.displayName || usr.email.split('@')[0] || 'Pengguna'}
+                                </p>
+                                {usr.uid === user.uid && (
+                                  <span className="text-[10px] font-medium text-[#575752] bg-[#F1F0EC] px-1.5 py-0.5 rounded">
+                                    Anda
+                                  </span>
+                                )}
+                                {role && (
+                                  <span
+                                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                                      role === 'primary_admin'
+                                        ? 'bg-[#FEF3C7] text-[#92400E]'
+                                        : 'bg-[#FEE2E2] text-[#8E0E14]'
+                                    }`}
+                                  >
+                                    {role === 'primary_admin' ? 'Admin Utama' : 'Admin'}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#7A7A73]">
+                                Gabung {formatDate(usr.createdAt)}
+                              </p>
+                              {usr.bio && (
+                                <p
+                                  className="text-[11px] text-[#575752] truncate max-w-[210px] mt-0.5"
+                                  title={usr.bio}
+                                >
+                                  {usr.bio}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[#575752]">
+                          <p className="whitespace-nowrap">{usr.email || '-'}</p>
+                          {(usr.brandName || usr.phone || usr.city || usr.customLogo) && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-[#7A7A73]">
+                              {usr.brandName && (
+                                <span className="font-medium text-[#111110]">{usr.brandName}</span>
+                              )}
+                              {usr.phone && <span className="font-mono">{usr.phone}</span>}
+                              {usr.city && <span>{usr.city}</span>}
+                              {usr.customLogo && (
+                                <span
+                                  className="inline-flex items-center rounded bg-[#8E0E14] px-1.5 py-0.5"
+                                  title="Pengguna menggunakan logo header kustom"
+                                >
+                                  <img
+                                    src={usr.customLogo}
+                                    alt="Logo kustom"
+                                    className="h-3.5 w-auto max-w-[52px] object-contain"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono text-xs text-[#111110] whitespace-nowrap">
+                          {usr.loginCount}×
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono text-xs text-[#575752] whitespace-nowrap">
+                          {projCount}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-[#7A7A73] whitespace-nowrap">
+                          {formatDate(usr.lastLoginAt)}
+                        </td>
+                        <td className="py-3 px-6 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyUid(usr.uid)}
+                            title={`Salin UID: ${usr.uid}`}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[#E6E5E0] bg-white px-2 py-1 font-mono text-[11px] text-[#575752] hover:text-[#111110] hover:border-[#D4D2CA] cursor-pointer"
+                          >
+                            <span>{usr.uid.slice(0, 8)}…</span>
+                            {isCopied ? (
+                              <Check className="w-3 h-3 text-[#16A34A]" />
+                            ) : (
+                              <Copy className="w-3 h-3 text-[#7A7A73]" />
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* All Cloud Projects Table */}
       {!loading && (
         <div className="rounded-xl border border-[#E6E5E0] bg-white overflow-hidden">
@@ -371,7 +627,7 @@ export function AdminStep({
                   <tr className="border-b border-[#E6E5E0] bg-[#F7F7F5] text-xs font-medium text-[#575752]">
                     <th className="py-3 px-6">Channel</th>
                     <th className="py-3 px-4">Niche</th>
-                    <th className="py-3 px-4">Pemilik (UID)</th>
+                    <th className="py-3 px-4">Pemilik</th>
                     <th className="py-3 px-4">Diperbarui</th>
                     <th className="py-3 px-6 text-right">Aksi</th>
                   </tr>
@@ -380,6 +636,7 @@ export function AdminStep({
                   {projects.map((item) => {
                     const rowKey = `${item.ownerId}:${item.id}`;
                     const confirming = confirmDeleteKey === rowKey;
+                    const ownerProfile = userByUid.get(item.ownerId);
                     return (
                       <tr key={rowKey} className="hover:bg-[#FAF9F7] transition-colors">
                         <td className="py-3 px-6">
@@ -393,10 +650,25 @@ export function AdminStep({
                         <td className="py-3 px-4 text-xs text-[#575752] max-w-[240px] truncate">
                           {item.niche || '-'}
                         </td>
-                        <td className="py-3 px-4 font-mono text-xs text-[#575752] whitespace-nowrap">
-                          {item.ownerId === user.uid
-                            ? 'Anda'
-                            : `${item.ownerId.slice(0, 8)}…`}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          {ownerProfile ? (
+                            <div>
+                              <p className="text-xs font-semibold text-[#111110]">
+                                {item.ownerId === user.uid
+                                  ? `${ownerProfile.displayName || 'Anda'} (Anda)`
+                                  : ownerProfile.displayName || ownerProfile.email.split('@')[0]}
+                              </p>
+                              <p className="font-mono text-[11px] text-[#7A7A73]">
+                                {ownerProfile.email}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="font-mono text-xs text-[#575752]">
+                              {item.ownerId === user.uid
+                                ? 'Anda'
+                                : `${item.ownerId.slice(0, 8)}…`}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono text-xs text-[#7A7A73] whitespace-nowrap">
                           {formatDate(item.updatedAt)}

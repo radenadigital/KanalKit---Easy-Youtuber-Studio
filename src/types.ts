@@ -254,3 +254,30 @@ export interface AdminRecord {
 export interface AdminProjectItem extends CloudProjectSummary {
   ownerId: string;
 }
+
+export interface UserProfileDetails {
+  displayName: string;
+  phone: string;
+  brandName: string;
+  city: string;
+  bio: string;
+  customLogo: string | null;
+}
+
+export interface UserProfileRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string | null;
+  phone?: string;
+  brandName?: string;
+  city?: string;
+  bio?: string;
+  customLogo?: string | null;
+  loginCount: number;
+  lastLoginAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+

@@ -200,6 +200,82 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile automatically recorded on login so admins can monitor active users and link cloud projects to owners. Strictly isolated: users may only read/write their own profile; only verified admins may list all profiles.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signed-in user",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified lowercase email address from Google Auth",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google profile",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL (nullable)",
+          "maxLength": 500
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional WhatsApp or phone number submitted by the user",
+          "maxLength": 32
+        },
+        "brandName": {
+          "type": "string",
+          "description": "Optional customer brand or studio name displayed in the header",
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "description": "Optional city or location of the user",
+          "maxLength": 80
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional short profile note or bio",
+          "maxLength": 240
+        },
+        "customLogo": {
+          "type": "string",
+          "description": "Optional compressed PNG/JPG/WebP data URL or HTTPS URL for the header logo (nullable)",
+          "maxLength": 200000
+        },
+        "loginCount": {
+          "type": "integer",
+          "description": "Total recorded login sessions for this user",
+          "minimum": 1
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent login"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set strictly on first login (immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated strictly on every write"
+        }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "loginCount", "lastLoginAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -207,9 +283,14 @@
       "schema": { "$ref": "AdminRecord" },
       "description": "Trusted RBAC registry storing primary admin and delegated admin records."
     },
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Logged-in user profile directory visible only to the owner and verified admins."
+    },
     "/users/{userId}/projects/{projectId}": {
       "schema": { "$ref": "ChannelProject" },
       "description": "Private multi-channel project workspaces strictly isolated per authenticated user, with primary admin oversight."
     }
   }
 }
+

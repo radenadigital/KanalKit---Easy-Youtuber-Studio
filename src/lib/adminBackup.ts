@@ -12,9 +12,10 @@ import {
   Timestamp,
   updateDoc,
 } from 'firebase/firestore';
-import type { AdminRecord, ChannelProject } from '../types';
+import type { AdminRecord, ChannelProject, UserProfileRecord } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { normalizeProject } from './storage';
+import { sanitizeLogoUrl } from './userProfile';
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -38,9 +39,11 @@ export interface KanalKitBackupFile {
   counts: {
     projects: number;
     admins: number;
+    users?: number;
   };
   projects: BackupProjectEntry[];
   admins: AdminRecord[];
+  users?: UserProfileRecord[];
 }
 
 function clip(val: unknown, maxLen: number): string {
@@ -70,6 +73,7 @@ export async function exportFullBackup(
 ): Promise<KanalKitBackupFile> {
   const projects: BackupProjectEntry[] = [];
   const admins: AdminRecord[] = [];
+  const users: UserProfileRecord[] = [];
 
   try {
     const projSnap = await getDocs(query(collectionGroup(db, 'projects'), limit(200)));
@@ -122,6 +126,30 @@ export async function exportFullBackup(
     }
   }
 
+  try {
+    const userSnap = await getDocs(query(collection(db, 'users'), limit(200)));
+    userSnap.forEach((d) => {
+      const raw = d.data();
+      users.push({
+        uid: d.id,
+        email: typeof raw.email === 'string' ? raw.email : '',
+        displayName: typeof raw.displayName === 'string' ? raw.displayName : '',
+        photoURL: typeof raw.photoURL === 'string' ? raw.photoURL : null,
+        phone: typeof raw.phone === 'string' ? raw.phone : '',
+        brandName: typeof raw.brandName === 'string' ? raw.brandName : '',
+        city: typeof raw.city === 'string' ? raw.city : '',
+        bio: typeof raw.bio === 'string' ? raw.bio : '',
+        customLogo: sanitizeLogoUrl(raw.customLogo),
+        loginCount: typeof raw.loginCount === 'number' && raw.loginCount >= 1 ? raw.loginCount : 1,
+        lastLoginAt: toIso(raw.lastLoginAt),
+        createdAt: toIso(raw.createdAt),
+        updatedAt: toIso(raw.updatedAt),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'users');
+  }
+
   return {
     app: 'KanalKit - Easy Youtuber Studio',
     version: 1,
@@ -133,9 +161,11 @@ export async function exportFullBackup(
     counts: {
       projects: projects.length,
       admins: admins.length,
+      users: users.length,
     },
     projects,
     admins,
+    users,
   };
 }
 
@@ -203,6 +233,17 @@ export async function parseBackupFile(file: File): Promise<KanalKitBackupFile> {
       )
     : [];
 
+  const validUsers: UserProfileRecord[] = Array.isArray(obj.users)
+    ? obj.users.filter(
+        (u): u is UserProfileRecord =>
+          Boolean(u) &&
+          typeof u.uid === 'string' &&
+          ID_PATTERN.test(u.uid) &&
+          typeof u.email === 'string' &&
+          u.email.includes('@')
+      )
+    : [];
+
   return {
     app: 'KanalKit - Easy Youtuber Studio',
     version: 1,
@@ -214,18 +255,21 @@ export async function parseBackupFile(file: File): Promise<KanalKitBackupFile> {
     counts: {
       projects: validProjects.length,
       admins: validAdmins.length,
+      users: validUsers.length,
     },
     projects: validProjects,
     admins: validAdmins,
+    users: validUsers,
   };
 }
 
 export async function restoreBackupData(
   backup: KanalKitBackupFile,
   isPrimaryAdmin: boolean
-): Promise<{ restoredProjects: number; restoredAdmins: number }> {
+): Promise<{ restoredProjects: number; restoredAdmins: number; restoredUsers: number }> {
   let restoredProjects = 0;
   let restoredAdmins = 0;
+  let restoredUsers = 0;
 
   for (const entry of backup.projects) {
     const normalized = normalizeProject({
@@ -321,5 +365,65 @@ export async function restoreBackupData(
     }
   }
 
-  return { restoredProjects, restoredAdmins };
+  if (isPrimaryAdmin && Array.isArray(backup.users) && backup.users.length > 0) {
+    for (const usr of backup.users) {
+      const cleanEmail = clip(usr.email, 160).toLowerCase();
+      if (!ID_PATTERN.test(usr.uid) || !cleanEmail.includes('@')) continue;
+      const cleanName = clip(usr.displayName, 120);
+      const cleanPhone = clip(usr.phone, 32);
+      const cleanBrand = clip(usr.brandName, 80);
+      const cleanCity = clip(usr.city, 80);
+      const cleanBio = clip(usr.bio, 240);
+      const cleanCustomLogo = sanitizeLogoUrl(usr.customLogo);
+      const rawPhoto = typeof usr.photoURL === 'string' ? usr.photoURL.trim() : '';
+      const cleanPhoto = rawPhoto && rawPhoto.length <= 500 ? rawPhoto : null;
+      const cleanCount =
+        typeof usr.loginCount === 'number' && Number.isFinite(usr.loginCount) && usr.loginCount >= 1
+          ? Math.min(1000000, Math.floor(usr.loginCount))
+          : 1;
+      const docPath = `users/${usr.uid}`;
+      try {
+        const ref = doc(db, docPath);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const existingCount =
+            typeof snap.data().loginCount === 'number' ? snap.data().loginCount : 1;
+          await updateDoc(ref, {
+            email: cleanEmail,
+            displayName: cleanName,
+            photoURL: cleanPhoto,
+            phone: cleanPhone,
+            brandName: cleanBrand,
+            city: cleanCity,
+            bio: cleanBio,
+            customLogo: cleanCustomLogo,
+            loginCount: Math.max(existingCount, cleanCount),
+            lastLoginAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            uid: usr.uid,
+            email: cleanEmail,
+            displayName: cleanName,
+            photoURL: cleanPhoto,
+            phone: cleanPhone,
+            brandName: cleanBrand,
+            city: cleanCity,
+            bio: cleanBio,
+            customLogo: cleanCustomLogo,
+            loginCount: cleanCount,
+            lastLoginAt: serverTimestamp(),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        restoredUsers += 1;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, docPath);
+      }
+    }
+  }
+
+  return { restoredProjects, restoredAdmins, restoredUsers };
 }

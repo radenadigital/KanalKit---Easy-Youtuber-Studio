@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Menu,
+  Pencil,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -37,10 +38,28 @@ import {
   loadCloudProject,
   saveCloudProject,
 } from './lib/cloudProjects';
-import { checkIsAdmin, ensurePrimaryAdminRecord } from './lib/admin';
+import {
+  checkIsAdmin,
+  ensurePrimaryAdminRecord,
+  loadUserProfile,
+  recordUserLogin,
+  saveUserProfileDetails,
+} from './lib/admin';
+import {
+  DEFAULT_HEADER_LOGO,
+  DEFAULT_HEADER_TITLE,
+  loadLocalUserProfile,
+  saveLocalUserProfile,
+} from './lib/userProfile';
 import { LAUNCH_CHECKLIST_TASKS } from './lib/launchChecklist';
-import type { ChannelProject, CloudProjectSummary, StepId } from './types';
+import type {
+  ChannelProject,
+  CloudProjectSummary,
+  StepId,
+  UserProfileDetails,
+} from './types';
 import { AccountBar, HeaderAuthButton } from './components/AccountBar';
+import { UserProfileModal } from './components/UserProfileModal';
 import { ErrorBanner } from './components/ui';
 import { OverviewStep } from './components/OverviewStep';
 import { NameStep } from './components/NameStep';
@@ -170,10 +189,13 @@ export default function App() {
   const [pendingLocalImport, setPendingLocalImport] = useState<ChannelProject | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPrimaryAdmin, setIsPrimaryAdmin] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfileDetails>(() => loadLocalUserProfile());
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   const cloudReadyRef = useRef(false);
   const skipNextCloudSaveRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
+  const recordedLoginUidRef = useRef<string | null>(null);
 
   // Persist local cache whenever project updates
   useEffect(() => {
@@ -188,6 +210,7 @@ export default function App() {
 
       if (!nextUser) {
         cloudReadyRef.current = false;
+        recordedLoginUidRef.current = null;
         setCloudProjects([]);
         setSyncState('idle');
         setPendingLocalImport(null);
@@ -212,6 +235,23 @@ export default function App() {
         setIsPrimaryAdmin(roleInfo.isPrimary);
         if (roleInfo.isPrimary) {
           void ensurePrimaryAdminRecord(nextUser).catch(() => {});
+        }
+        if (recordedLoginUidRef.current !== nextUser.uid) {
+          recordedLoginUidRef.current = nextUser.uid;
+          await recordUserLogin(nextUser).catch(() => {});
+        }
+        const remoteProfile = await loadUserProfile(nextUser.uid);
+        if (remoteProfile) {
+          const merged: UserProfileDetails = {
+            displayName: remoteProfile.displayName || nextUser.displayName || '',
+            phone: remoteProfile.phone || '',
+            brandName: remoteProfile.brandName || '',
+            city: remoteProfile.city || '',
+            bio: remoteProfile.bio || '',
+            customLogo: remoteProfile.customLogo ?? null,
+          };
+          setUserProfile(merged);
+          saveLocalUserProfile(merged);
         }
         const list = await listCloudProjects(nextUser.uid);
         setCloudProjects(list);
@@ -404,6 +444,17 @@ export default function App() {
     });
   };
 
+  const handleSaveUserProfile = async (next: UserProfileDetails) => {
+    setUserProfile(next);
+    saveLocalUserProfile(next);
+    if (user && user.emailVerified) {
+      await saveUserProfileDetails(user, next);
+    }
+  };
+
+  const headerLogo = userProfile.customLogo || DEFAULT_HEADER_LOGO;
+  const headerBrandTitle = userProfile.brandName.trim() || DEFAULT_HEADER_TITLE;
+
   const handleNavigate = (step: StepId) => {
     setActiveStep(step);
     setMobileMenuOpen(false);
@@ -465,21 +516,40 @@ export default function App() {
   const sidebarContent = (
     <div className="flex flex-col h-full bg-spidy-panel text-white border-r border-[#F5C43D]/35">
       <div className="px-5 py-4 flex items-center justify-between gap-2 border-b border-[#F5C43D]/30 shrink-0">
-        <button
-          type="button"
-          onClick={() => handleNavigate('overview')}
-          className="text-left group cursor-pointer min-w-0"
-        >
-          <img
-            src="/assets/radena-digital-logo.png"
-            alt="Radena Digital"
-            className="h-8 w-auto max-w-[180px] object-contain mb-1.5"
-            referrerPolicy="no-referrer"
-          />
-          <span className="block font-display text-sm font-bold tracking-tight text-[#F5C43D] leading-tight">
-            KanalKit - Easy Youtuber Studio
-          </span>
-        </button>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => handleNavigate('overview')}
+              className="text-left group cursor-pointer min-w-0 flex-1"
+            >
+              <img
+                src={headerLogo}
+                alt={headerBrandTitle}
+                className="h-8 w-auto max-w-[168px] object-contain"
+                referrerPolicy="no-referrer"
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              title="Ubah logo & detail pengguna"
+              aria-label="Ubah logo header"
+              className="p-1.5 rounded-md border border-[#F5C43D]/35 bg-black/20 text-[#F5C43D] hover:bg-[#F5C43D] hover:text-[#5C060B] transition-colors cursor-pointer shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleNavigate('overview')}
+            className="text-left block w-full cursor-pointer"
+          >
+            <span className="block font-display text-sm font-bold tracking-tight text-[#F5C43D] leading-tight truncate">
+              {headerBrandTitle}
+            </span>
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
@@ -618,8 +688,23 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2.5 text-sm min-w-0 truncate">
+              {userProfile.customLogo && (
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(true)}
+                  title="Ubah logo header"
+                  className="hidden sm:inline-flex items-center shrink-0 cursor-pointer"
+                >
+                  <img
+                    src={headerLogo}
+                    alt={headerBrandTitle}
+                    className="h-6 w-auto max-w-[96px] object-contain"
+                    referrerPolicy="no-referrer"
+                  />
+                </button>
+              )}
               <span className="font-display font-bold text-[#F5C43D] whitespace-nowrap truncate">
-                KanalKit - Easy Youtuber Studio
+                {headerBrandTitle}
               </span>
               <span className="text-[#F5C43D]/60 hidden md:inline">/</span>
               <span className="font-medium text-white/95 hidden md:inline truncate">
@@ -636,6 +721,8 @@ export default function App() {
               syncState={syncState}
               isAdmin={isAdmin}
               isPrimaryAdmin={isPrimaryAdmin}
+              displayNameOverride={userProfile.displayName}
+              onOpenProfile={() => setProfileModalOpen(true)}
               onSignIn={() => void handleSignIn()}
               onSignOut={() => void handleSignOut()}
             />
@@ -714,14 +801,14 @@ export default function App() {
           <div className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <img
-                src="/assets/radena-digital-logo.png"
-                alt="Radena Digital"
-                className="h-7 w-auto object-contain"
+                src={headerLogo}
+                alt={headerBrandTitle}
+                className="h-7 w-auto max-w-[140px] object-contain"
                 referrerPolicy="no-referrer"
               />
               <span className="h-5 w-px bg-[#F5C43D]/40 hidden sm:inline-block" aria-hidden="true" />
               <p className="text-xs text-white/85">
-                <span className="font-semibold text-[#F5C43D]">KanalKit - Easy Youtuber Studio</span>
+                <span className="font-semibold text-[#F5C43D]">{headerBrandTitle}</span>
               </p>
             </div>
 
@@ -739,6 +826,14 @@ export default function App() {
           </div>
         </footer>
       </div>
+
+      <UserProfileModal
+        open={profileModalOpen}
+        user={user}
+        profile={userProfile}
+        onClose={() => setProfileModalOpen(false)}
+        onSave={handleSaveUserProfile}
+      />
     </div>
   );
 }

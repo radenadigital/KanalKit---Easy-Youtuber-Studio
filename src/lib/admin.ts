@@ -6,14 +6,17 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   query,
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
 } from 'firebase/firestore';
-import type { AdminProjectItem, AdminRecord } from '../types';
+import type { AdminProjectItem, AdminRecord, UserProfileDetails, UserProfileRecord } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { normalizeUserProfileDetails, sanitizeLogoUrl } from './userProfile';
 
 export const PRIMARY_ADMIN_EMAIL = 'radena.digital@gmail.com';
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -148,3 +151,157 @@ export async function listAllProjectsForAdmin(): Promise<AdminProjectItem[]> {
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
 }
+
+export async function recordUserLogin(user: User): Promise<void> {
+  if (!user || !user.emailVerified || !user.email) return;
+  if (!ID_PATTERN.test(user.uid)) return;
+
+  const cleanEmail = user.email.trim().toLowerCase().slice(0, 160);
+  const cleanName = (user.displayName || '').trim().slice(0, 120);
+  const rawPhoto = (user.photoURL || '').trim();
+  const cleanPhoto = rawPhoto && rawPhoto.length <= 500 ? rawPhoto : null;
+  const docPath = `users/${user.uid}`;
+
+  try {
+    const ref = doc(db, docPath);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        email: cleanEmail,
+        displayName: cleanName,
+        photoURL: cleanPhoto,
+        loginCount: 1,
+        lastLoginAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = snap.data();
+      const existingName =
+        typeof existingData.displayName === 'string' ? existingData.displayName.trim() : '';
+      await updateDoc(ref, {
+        email: cleanEmail,
+        displayName: existingName || cleanName,
+        photoURL: cleanPhoto,
+        loginCount: increment(1),
+        lastLoginAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function loadUserProfile(uid: string): Promise<UserProfileRecord | null> {
+  if (!ID_PATTERN.test(uid)) return null;
+  const docPath = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, docPath));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      uid: snap.id,
+      email: typeof data.email === 'string' ? data.email : '',
+      displayName: typeof data.displayName === 'string' ? data.displayName : '',
+      photoURL: typeof data.photoURL === 'string' ? data.photoURL : null,
+      phone: typeof data.phone === 'string' ? data.phone : '',
+      brandName: typeof data.brandName === 'string' ? data.brandName : '',
+      city: typeof data.city === 'string' ? data.city : '',
+      bio: typeof data.bio === 'string' ? data.bio : '',
+      customLogo: sanitizeLogoUrl(data.customLogo),
+      loginCount: typeof data.loginCount === 'number' && data.loginCount >= 1 ? data.loginCount : 1,
+      lastLoginAt: timestampToIso(data.lastLoginAt),
+      createdAt: timestampToIso(data.createdAt),
+      updatedAt: timestampToIso(data.updatedAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveUserProfileDetails(
+  user: User,
+  rawDetails: UserProfileDetails
+): Promise<UserProfileDetails> {
+  if (!user || !user.emailVerified || !user.email) {
+    throw new Error('Silakan masuk dengan akun Google terverifikasi untuk menyimpan ke cloud.');
+  }
+  if (!ID_PATTERN.test(user.uid)) {
+    throw new Error('UID pengguna tidak valid.');
+  }
+
+  const clean = normalizeUserProfileDetails(rawDetails);
+  const cleanEmail = user.email.trim().toLowerCase().slice(0, 160);
+  const rawPhoto = (user.photoURL || '').trim();
+  const cleanPhoto = rawPhoto && rawPhoto.length <= 500 ? rawPhoto : null;
+  const docPath = `users/${user.uid}`;
+
+  try {
+    const ref = doc(db, docPath);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        email: cleanEmail,
+        displayName: clean.displayName || (user.displayName || '').trim().slice(0, 120),
+        photoURL: cleanPhoto,
+        phone: clean.phone,
+        brandName: clean.brandName,
+        city: clean.city,
+        bio: clean.bio,
+        customLogo: clean.customLogo,
+        loginCount: 1,
+        lastLoginAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        email: cleanEmail,
+        displayName: clean.displayName,
+        phone: clean.phone,
+        brandName: clean.brandName,
+        city: clean.city,
+        bio: clean.bio,
+        customLogo: clean.customLogo,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function listLoggedInUsers(): Promise<UserProfileRecord[]> {
+  const colPath = 'users';
+  try {
+    const q = query(collection(db, colPath), limit(100));
+    const snap = await getDocs(q);
+    const items: UserProfileRecord[] = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      items.push({
+        uid: d.id,
+        email: typeof data.email === 'string' ? data.email : '',
+        displayName: typeof data.displayName === 'string' ? data.displayName : '',
+        photoURL: typeof data.photoURL === 'string' ? data.photoURL : null,
+        phone: typeof data.phone === 'string' ? data.phone : '',
+        brandName: typeof data.brandName === 'string' ? data.brandName : '',
+        city: typeof data.city === 'string' ? data.city : '',
+        bio: typeof data.bio === 'string' ? data.bio : '',
+        customLogo: sanitizeLogoUrl(data.customLogo),
+        loginCount: typeof data.loginCount === 'number' && data.loginCount >= 1 ? data.loginCount : 1,
+        lastLoginAt: timestampToIso(data.lastLoginAt),
+        createdAt: timestampToIso(data.createdAt),
+        updatedAt: timestampToIso(data.updatedAt),
+      });
+    });
+    return items.sort((a, b) => b.lastLoginAt.localeCompare(a.lastLoginAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
