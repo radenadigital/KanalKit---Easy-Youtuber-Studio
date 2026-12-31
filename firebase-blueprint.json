@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin role record used for server-enforced RBAC checks in Firestore rules. Only the verified bootstrapped primary admin (radena.digital@gmail.com) may manage records.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin user",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified email address of the admin",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "description": "Admin role level",
+          "enum": ["primary_admin", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set strictly on creation (immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated strictly on every write"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    },
+    "ChannelProject": {
+      "title": "ChannelProject",
+      "description": "Private YouTube channel preparation workspace owned by a single authenticated user. Uploaded base64 images are intentionally stripped before cloud sync to keep documents compact and under Firestore limits.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the channel project document",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this project",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display label for the project in the multi-channel switcher",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "niche": {
+          "type": "string",
+          "description": "Channel topic or niche",
+          "maxLength": 300
+        },
+        "audience": {
+          "type": "string",
+          "description": "Target audience description",
+          "maxLength": 300
+        },
+        "channelName": {
+          "type": "string",
+          "description": "Chosen YouTube channel name",
+          "maxLength": 120
+        },
+        "handle": {
+          "type": "string",
+          "description": "Chosen YouTube @handle",
+          "maxLength": 80
+        },
+        "tone": {
+          "type": "string",
+          "description": "Voice and presentation tone",
+          "maxLength": 200
+        },
+        "schedule": {
+          "type": "string",
+          "description": "Planned upload schedule",
+          "maxLength": 200
+        },
+        "valueProp": {
+          "type": "string",
+          "description": "Unique value proposition of the channel",
+          "maxLength": 600
+        },
+        "topicIdea": {
+          "type": "string",
+          "description": "First video topic idea",
+          "maxLength": 400
+        },
+        "selectedVideoTitle": {
+          "type": "string",
+          "description": "Selected title for the first video",
+          "maxLength": 240
+        },
+        "nameIdeas": {
+          "type": "array",
+          "description": "AI-generated channel name ideas (bounded up to 12 items)"
+        },
+        "description": {
+          "type": "object",
+          "description": "Generated channel About description, bio, CTA, and SEO keywords (nullable)"
+        },
+        "keywordResearch": {
+          "type": "object",
+          "description": "Generated keyword research map and title options (nullable)"
+        },
+        "trends": {
+          "type": "object",
+          "description": "Grounded web trend summary and sources (nullable)"
+        },
+        "script": {
+          "type": "object",
+          "description": "Generated video script with hook, sections, B-roll cues, and metadata (nullable)"
+        },
+        "visualDirection": {
+          "type": "object",
+          "description": "AI visual palette direction and external image prompts (nullable)"
+        },
+        "banner": {
+          "type": "object",
+          "description": "Banner studio configuration (typography, font, size scale, colors, layout; no base64 images)"
+        },
+        "avatar": {
+          "type": "object",
+          "description": "Avatar generator configuration (initials, symbol, font, size scale, colors; no base64 images)"
+        },
+        "thumbnail": {
+          "type": "object",
+          "description": "Primary Thumbnail Variant A configuration (headline, font, size scale, colors, layout; no base64 images)"
+        },
+        "thumbnailB": {
+          "type": "object",
+          "description": "Comparison Thumbnail Variant B configuration for A/B testing (no base64 images)"
+        },
+        "thumbnailAbEnabled": {
+          "type": "boolean",
+          "description": "Whether Thumbnail A/B comparison mode is active"
+        },
+        "contentCalendar": {
+          "type": "array",
+          "description": "30-day YouTube content calendar items (bounded up to 30 items, optional per cloudSyncOptions)"
+        },
+        "cloudSyncOptions": {
+          "type": "object",
+          "description": "Per-project cloud sync toggles (includeCalendar, includeBackgrounds)"
+        },
+        "launchChecklist": {
+          "type": "array",
+          "description": "Completed YouTube Studio setup & launch checklist task IDs (bounded up to 40 strings)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set strictly on creation (immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated strictly on every write"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "niche",
+        "audience",
+        "channelName",
+        "handle",
+        "tone",
+        "schedule",
+        "valueProp",
+        "topicIdea",
+        "selectedVideoTitle",
+        "nameIdeas",
+        "description",
+        "keywordResearch",
+        "trends",
+        "script",
+        "visualDirection",
+        "banner",
+        "avatar",
+        "thumbnail",
+        "thumbnailB",
+        "thumbnailAbEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "AdminRecord" },
+      "description": "Trusted RBAC registry storing primary admin and delegated admin records."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "ChannelProject" },
+      "description": "Private multi-channel project workspaces strictly isolated per authenticated user, with primary admin oversight."
+    }
+  }
+}

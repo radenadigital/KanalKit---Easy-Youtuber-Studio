@@ -1,0 +1,285 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny all undefined paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrapped primary admin (requires verified email strictly)
+    function isPrimaryAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'radena.digital@gmail.com';
+    }
+
+    // Trusted RBAC admin check backed by /admins/{uid} or bootstrapped primary admin
+    function isAdmin() {
+      return isPrimaryAdmin()
+        || (isVerifiedUser()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidNullableMap(val, maxKeys) {
+      return val == null || (val is map && val.keys().size() <= maxKeys);
+    }
+
+    function isValidVisualConfig(val, maxKeys) {
+      return val is map
+        && val.keys().size() <= maxKeys
+        && (!('bgImage' in val) || val.bgImage == null)
+        && (!('subjectImage' in val) || val.subjectImage == null)
+        && (!('bgRecipe' in val) || val.bgRecipe == null || (val.bgRecipe is map && val.bgRecipe.keys().size() <= 12));
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == adminId
+        && isBoundedString(data.email, 3, 160)
+        && (data.role == 'primary_admin' || data.role == 'admin')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'niche',
+          'audience',
+          'channelName',
+          'handle',
+          'tone',
+          'schedule',
+          'valueProp',
+          'topicIdea',
+          'selectedVideoTitle',
+          'nameIdeas',
+          'description',
+          'keywordResearch',
+          'trends',
+          'script',
+          'visualDirection',
+          'banner',
+          'avatar',
+          'thumbnail',
+          'thumbnailB',
+          'thumbnailAbEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'niche',
+          'audience',
+          'channelName',
+          'handle',
+          'tone',
+          'schedule',
+          'valueProp',
+          'topicIdea',
+          'selectedVideoTitle',
+          'nameIdeas',
+          'description',
+          'keywordResearch',
+          'trends',
+          'script',
+          'visualDirection',
+          'banner',
+          'avatar',
+          'thumbnail',
+          'thumbnailB',
+          'thumbnailAbEnabled',
+          'contentCalendar',
+          'cloudSyncOptions',
+          'launchChecklist',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == projectId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isBoundedString(data.title, 1, 120)
+        && isBoundedString(data.niche, 0, 300)
+        && isBoundedString(data.audience, 0, 300)
+        && isBoundedString(data.channelName, 0, 120)
+        && isBoundedString(data.handle, 0, 80)
+        && isBoundedString(data.tone, 0, 200)
+        && isBoundedString(data.schedule, 0, 200)
+        && isBoundedString(data.valueProp, 0, 600)
+        && isBoundedString(data.topicIdea, 0, 400)
+        && isBoundedString(data.selectedVideoTitle, 0, 240)
+        && data.nameIdeas is list
+        && data.nameIdeas.size() <= 12
+        && (data.nameIdeas.size() == 0 || data.nameIdeas[0] is map)
+        && isValidNullableMap(data.description, 10)
+        && isValidNullableMap(data.keywordResearch, 10)
+        && isValidNullableMap(data.trends, 5)
+        && isValidNullableMap(data.script, 15)
+        && isValidNullableMap(data.visualDirection, 25)
+        && isValidVisualConfig(data.banner, 20)
+        && isValidVisualConfig(data.avatar, 16)
+        && isValidVisualConfig(data.thumbnail, 20)
+        && isValidVisualConfig(data.thumbnailB, 20)
+        && data.thumbnailAbEnabled is bool
+        && (!('contentCalendar' in data) || (
+          data.contentCalendar is list
+          && data.contentCalendar.size() <= 30
+          && (data.contentCalendar.size() == 0 || data.contentCalendar[0] is map)
+        ))
+        && (!('cloudSyncOptions' in data) || (
+          data.cloudSyncOptions is map
+          && data.cloudSyncOptions.keys().size() <= 4
+          && (!('includeCalendar' in data.cloudSyncOptions) || data.cloudSyncOptions.includeCalendar is bool)
+          && (!('includeBackgrounds' in data.cloudSyncOptions) || data.cloudSyncOptions.includeBackgrounds is bool)
+        ))
+        && (!('launchChecklist' in data) || (
+          data.launchChecklist is list
+          && data.launchChecklist.size() <= 40
+          && (data.launchChecklist.size() == 0 || data.launchChecklist[0] is string)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Admin registry (PII-restricted: only self or primary admin can read; only primary admin can mutate)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId)
+        && (isPrimaryAdmin() || (isVerifiedUser() && request.auth.uid == adminId));
+
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isValidId(adminId)
+        && isPrimaryAdmin()
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(adminId)
+        && isPrimaryAdmin()
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role', 'updatedAt']);
+
+      allow delete: if isValidId(adminId)
+        && isPrimaryAdmin()
+        && adminId != request.auth.uid;
+    }
+
+    // Admin collection-group overview query for all channel projects
+    match /{path=**}/projects/{projectId} {
+      allow list: if isAdmin();
+    }
+
+    // Private per-user multi-channel workspaces (with admin oversight escape hatch)
+    match /users/{userId}/projects/{projectId} {
+      allow get: if isValidId(userId)
+        && isValidId(projectId)
+        && ((isOwner(userId) && existing().ownerId == request.auth.uid) || isAdmin());
+
+      allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isValidId(userId)
+        && isValidId(projectId)
+        && (
+          (isOwner(userId) && incoming().ownerId == request.auth.uid)
+          || isPrimaryAdmin()
+        )
+        && isValidProject(incoming(), userId, projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidProject(incoming(), userId, projectId)
+        && ((isOwner(userId) && existing().ownerId == request.auth.uid) || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Full project workspace sync
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'niche',
+            'audience',
+            'channelName',
+            'handle',
+            'tone',
+            'schedule',
+            'valueProp',
+            'topicIdea',
+            'selectedVideoTitle',
+            'nameIdeas',
+            'description',
+            'keywordResearch',
+            'trends',
+            'script',
+            'visualDirection',
+            'banner',
+            'avatar',
+            'thumbnail',
+            'thumbnailB',
+            'thumbnailAbEnabled',
+            'contentCalendar',
+            'cloudSyncOptions',
+            'launchChecklist',
+            'updatedAt'
+          ])
+          ||
+          // Action: Rename channel project
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'channelName',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(userId)
+        && isValidId(projectId)
+        && ((isOwner(userId) && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+  }
+}

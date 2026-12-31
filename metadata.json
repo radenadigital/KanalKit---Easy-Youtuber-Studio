@@ -1,0 +1,6 @@
+{
+  "name": "KanalKit",
+  "description": "Studio persiapan Channel YouTube lengkap untuk pemula dengan bantuan AI Gemini: ide nama, deskripsi SEO, riset kata kunci, skrip video, serta generator Banner, Avatar, dan Thumbnail siap unduh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
